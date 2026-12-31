@@ -1,0 +1,10 @@
+{
+    "display_name": "好戏在后头",
+    "loading_order": 86,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "author": "Encore",
+    "version": "0.1.0",
+    "homePage": "https://github.com/besoecho/Encore"
+}
