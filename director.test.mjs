@@ -85,3 +85,18 @@ test('URLs do not carry credentials or query strings',()=>{
     assert.equal(baseUrl('https://example.org/v1/chat/completions'),'https://example.org/v1');
     for(const x of ['http://example.org/','https://u:p@example.org','https://example.org/?token=x'])assert.throws(()=>baseUrl(x));
 });
+
+test('retry after reload only counts the unprocessed batch, even below interval',()=>{
+    const initial=[card()];
+    const saved=decide(initial,plan(initial,chat,'a'),answer(result([1])),chat);
+    const more=chat.concat({is_user:true,mes:'U3'},{mes:'A3'});
+    assert.equal(plan(saved,more,'a'),null);
+    const timedOut=plan(saved,more,'a',true);
+    const restored=JSON.parse(JSON.stringify(saved));
+    const retry=plan(restored,more,'a',true);
+    assert.equal(retry.payload,timedOut.payload);
+    assert.deepEqual(retry.work[0].ids,[5]);
+    const next=decide(restored,retry,answer(result([5])),more);
+    assert.equal(next[0].stages[0].count,2);
+    assert.equal(plan(next,more,'a',true),null);
+});
