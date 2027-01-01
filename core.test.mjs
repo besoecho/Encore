@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blankCard, promptFor, removeStage } from './core.js';
+import { blankCard, parseStory, prepareStory, promptFor, removeStage } from './core.js';
 
 function fixture() {
     return { ...blankCard(), title: 'hiddenTitle', outline: 'hiddenPlot', current: 1,
@@ -37,4 +37,39 @@ test('remove earlier stage retains selection, removing current pauses', () => {
     assert.equal(c.current, 0);
     removeStage(c, 0);
     assert.equal(c.stages.length, 1);
+});
+
+const pack = { format: 'encore', version: 1, ...fixture() };
+const json = JSON.stringify(pack);
+test('import accepts UTF-8 BOM, resets progress, ignores external switches and unknown keys', () => {
+    const card = parseStory('\uFEFF' + JSON.stringify({ ...pack, metadata: { hidden: true } }));
+    assert.equal(card.current, 0);
+    assert.equal(card.enabled, false);
+    assert.deepEqual(card.stages, pack.stages);
+    assert.equal('metadata' in card, false);
+    assert.equal(promptFor([card]), '');
+    const p = promptFor([{ ...card, enabled: true }]);
+    assert.match(p, /hiddenPast/);
+    assert.doesNotMatch(p, /hiddenFuture|visible|hiddenTitle|hiddenPlot|hiddenName/);
+});
+test('title and one stage body suffice', () => {
+    const data = { format: 'encore', version: 1, title: ' A ', stages: [{ text: ' B ' }] };
+    assert.deepEqual(parseStory(JSON.stringify(data)), {title:'A', outline:'', current:0, enabled:false, stages:[{name:'',text:'B'}]});
+});
+test('invalid package never returns a partial card', () => {
+    for (const raw of ['bad', 'null', '{}', '[]', '1']) assert.throws(() => parseStory(raw));
+    for (const invalid of [{format:'other'}, {version:2}, {title:' '}, {outline:12}, {stages:[]},
+        {stages:[null]}, {stages:[{}, {}]}, {stages:Array(101).fill({text:'a'})}, {stages:[{text:'ok'},{text:' '}]},
+        {stages:[{text:'ok'},{text:'{{command}}'}]}, {stages:[{text:1}]}]) {
+        assert.throws(() => parseStory(JSON.stringify({...pack,...invalid})));
+    }
+});
+test('identical stages keep old progress and renamed copies are skipped', () => {
+    const cards = [fixture()];
+    const snapshot = JSON.stringify(cards);
+    assert.throws(() => prepareStory(json, cards), /已经/);
+    assert.throws(() => prepareStory(JSON.stringify({...pack,title:'new'}), cards), /已经/);
+    const next = prepareStory(JSON.stringify({...pack,stages:[{text:'different'}]}), cards);
+    assert.equal(next.title, pack.title+'（2）');
+    assert.equal(JSON.stringify(cards), snapshot);
 });

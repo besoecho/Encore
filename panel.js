@@ -1,4 +1,4 @@
-import { activeText, blankCard, blankStage, promptFor, removeStage } from './core.js';
+import { activeText, blankCard, blankStage, maxImportBytes, prepareStory, promptFor, removeStage } from './core.js';
 import { theme } from './theme.js';
 
 function el(tag, cls = '', value = '') {
@@ -107,12 +107,56 @@ export function createPanel() {
             if (revision === token) busy = box.inert = false;
         }
     }
+    function previewImport(card) {
+        page('导入剧情', home);
+        const top = el('div', 'row');
+        top.append(el('b', 'grow cut', card.title), el('span', 'badge', '共 ' + card.stages.length + ' 个阶段'));
+        const detail = el('details');
+        detail.append(el('summary', '', '查看第一阶段正文'), el('pre', '', card.stages[0].text));
+        body.append(top, detail, el('small', '', '添加到当前聊天。启用后从第一阶段开始，其他卡片保持原样。'));
+        const add = enabled => commit([{ ...card, enabled }, ...cards]);
+        footer(button('取消', home, 'muted'), spacer(), button('仅导入', () => add(false), 'soft'),
+            button('导入并启用', () => add(true), 'primary'));
+    }
+    function importer() {
+        const input = el('input');
+        input.type = 'file';
+        input.style.display = 'none';
+        input.accept = '.json,application/json';
+        const choose = button('导入', () => {
+            message.textContent = '';
+            input.value = '';
+            input.click();
+        }, 'soft');
+        input.onchange = async () => {
+            const file = input.files?.[0];
+            if (!file || !input.isConnected || !box.open || busy) return;
+            const token = revision;
+            const stillHere = () => token === revision && input.isConnected && box.open;
+            if (file.size > maxImportBytes) {
+                message.textContent = '剧情包太大，请选择不超过 1 MB 的文件。';
+                return;
+            }
+            choose.disabled = true;
+            choose.textContent = '读取中';
+            try {
+                const source = await file.text();
+                if (stillHere() && !busy) previewImport(prepareStory(source, cards));
+            } catch (err) {
+                if (stillHere()) message.textContent = err instanceof DOMException ? '读取失败，请重新选择本机文件。' : err.message;
+            } finally {
+                choose.disabled = false;
+                choose.textContent = '导入';
+            }
+        };
+        return [input, choose];
+    }
     function home() {
         draft = null;
         page('好戏在后头');
         const tools = el('div', 'tools');
         const count = cards.filter(activeText).length;
-        tools.append(el('small', '', '当前聊天 · 已开启 ' + count + ' / ' + cards.length),
+        tools.append(el('small', 'grow cut', '已开启 ' + count + ' / ' + cards.length), ...importer(),
             button('＋ 新建剧情', () => edit(-1), 'soft'));
         body.append(tools);
         if (!cards.length) {
