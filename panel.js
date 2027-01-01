@@ -250,6 +250,23 @@ export function createPanel(director) {
             el('small','hint','只处理开启自动统筹的卡，会发送大纲、各阶段和相关聊天片段。测试和统筹可能计费。'));
         footer(button('清除密钥',()=>action('clear'),'warn'),spacer(),button('保存设置',()=>action('save'),'primary'));
     }
+    function update() {
+        const row=body.querySelector('.director-status');
+        if (!row) return;
+        const tracked=cards.filter(c=>activeText(c) && director.registered(c));
+        const chat=SillyTavern.getContext().chat;
+        const waiting=new Set(tracked.flatMap(c=>pending(c,chat))).size;
+        const line=el('small','hint grow',director.status());
+        row.replaceChildren(line);
+        if (!tracked.length) return;
+        if (waiting) {
+            if (line.textContent) line.append(el('br'));
+            line.append('待判断 '+waiting+' 层');
+        } else if (!line.textContent) line.textContent='暂无待判断的回复';
+        const action=button(waiting?'重新统筹':'立即统筹',director.review,waiting?'primary':'soft');
+        action.disabled=director.running() || !waiting;
+        row.append(action);
+    }
     function home() {
         draft = null;
         page('好戏在后头');
@@ -259,8 +276,8 @@ export function createPanel(director) {
         tools.append(el('small', 'grow cut', '已开启 ' + total + ' / ' + cards.length), ...importer(),
             button('＋ 新建剧情', () => edit(-1), 'soft'));
         body.append(tools);
-        const line=el('small','hint director-status',director.status());
-        body.append(line);
+        body.append(el('div','row director-status'));
+        update();
         if (!cards.length) {
             const empty = el('div', 'empty');
             empty.append(el('b', '', '下一幕，你来定。'), el('small', '', '只发送开启卡片的当前阶段正文。'));
@@ -286,9 +303,7 @@ export function createPanel(director) {
             }));
             body.append(row);
         });
-        const any=cards.some(c=>c.auto && c.enabled && director.registered(c));
-        const review=button('立即统筹',director.review,'soft');
-        footer(...(any?[review,spacer()]:[el('small', 'grow', '仅注入当前阶段正文')]), button('查看注入', () => {
+        footer(el('small', 'grow', '仅注入当前阶段正文'), button('查看注入', () => {
             page('注入预览', home);
             body.append(el('pre', '', director.preview() || '当前没有注入内容。'));
         }, 'soft'));
@@ -319,14 +334,23 @@ export function createPanel(director) {
             drawStages(draft.stages.length - 1);
         }, 'add');
         const auto=el('div','row');
-        const status=el('small','hint');
+        const status=el('small','hint grow');
+        const progress=el('div','row');
+        const retry=button('重新统筹',()=>{
+            if (JSON.stringify(cards[index])!==JSON.stringify(draft)) {
+                message.textContent='有未保存的改动。要按原剧情补判，请先取消编辑。';
+                return;
+            }
+            home();
+            director.review();
+        },'soft');
         const autoSwitch=toggle('自动统筹',!!draft.auto,()=>{
             draft.auto=!draft.auto;
             autoSwitch.setAttribute('aria-checked',String(draft.auto));
             drawStages(draft.current,false);
         });
         auto.append(el('span','grow','自动统筹'),autoSwitch);
-        body.append(field(draft, 'title', '剧情名称', 0),auto,status,outline,stages,add);
+        body.append(field(draft, 'title', '剧情名称', 0),auto,progress,outline,stages,add);
 
         function drawStages(openIndex, reveal = true) {
             access.textContent=draft.auto?'仅供统筹':'仅自己看';
@@ -334,6 +358,8 @@ export function createPanel(director) {
             const waiting=director.registered(draft) && draft.enabled ? pending(draft,SillyTavern.getContext().chat).length : 0;
             status.textContent=draft.auto?(last?.reason || '保存后把大纲、阶段和相关聊天发给独立 API。')+
                 (waiting?' · 待判断 '+waiting+' 层':''):'';
+            progress.replaceChildren(status);
+            if (waiting) progress.append(retry);
             stages.replaceChildren();
             draft.stages.forEach((stage, i) => {
                 const current = draft.current === i;
@@ -414,10 +440,7 @@ export function createPanel(director) {
         refresh(next) {
             if (box.open && !back && !busy) { cards=next; home(); }
         },
-        update(status,warning) {
-            const line=body.querySelector('.director-status');
-            if (line) line.textContent=[status,warning].filter(Boolean).join(' ');
-        },
+        update,
         open(initial, persist) {
             if (box.open) return;
             cards = initial;

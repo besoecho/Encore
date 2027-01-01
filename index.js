@@ -4,6 +4,22 @@ import { activeText, promptFor } from './core.js';
 import { createPanel } from './panel.js';
 
 const KEY = 'encorePlotV1';
+const REVIEW_TIMEOUT = 180000;
+
+// Release the retry button even if a transport ignores AbortSignal or returns late.
+async function requestReview(cfg, key, job, controller) {
+    const { signal } = controller;
+    const cancelled = new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {once:true});
+    });
+    const timeout = setTimeout(() => controller.abort(), REVIEW_TIMEOUT);
+    try {
+        return await Promise.race([api(cfg,key,requestMessages(job),signal), cancelled]);
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
 const ctx = () => SillyTavern.getContext();
 const chatKey = c => {
     const id = c.getCurrentChatId?.() ?? c.chatId;
@@ -17,19 +33,20 @@ function init() {
     let version=0, timer, flight, writing=false, active=false, status='', warning='', muted=false;
     const trust = new Set();
     let loading;
-    const notify = text => { status=text; panel.update(status,warning); };
+    const notify = text => { status=text; panel.update(); };
     function stop() {
         version++;
         clearTimeout(timer);
         flight?.abort();
         flight=null;
+        if (status==='正在统筹…') notify('已暂停本次判断。');
     }
     function valid(c, card) {
         return managed(card,chatKey(c)) && trust.has(card.run.id);
     }
     function schedule(force=false) {
         clearTimeout(timer);
-        timer = setTimeout(()=>review(force),force ? 0 : 500);
+        timer = setTimeout(()=>{ timer=null; review(force); },force ? 0 : 500);
     }
     async function store(c, next, old) {
         if (writing || chatKey(c)!==chatKey(ctx()) || ctx().chatMetadata[KEY]!==old) throw Error('聊天已变化，请重新打开。');
@@ -129,7 +146,6 @@ function init() {
         }
         const controller = new AbortController();
         flight=controller;
-        const timeout=setTimeout(()=>controller.abort(),60000);
         const current=()=>ticket===version && chatKey(ctx())===owner && ctx().chatMetadata[KEY]===all;
         try {
             const job=plan(eligible,c.chat,owner,force);
@@ -140,9 +156,9 @@ function init() {
             const key=await tokenFor(cfg);
             if (!current()) return;
             notify('正在统筹…');
-            const answer=await api(cfg,key,requestMessages(job),controller.signal);
+            const answer=await requestReview(cfg,key,job,controller);
             if (!current() || controller.signal.aborted || active || panel.editing()) {
-                if (current()) notify('稍后可点「立即统筹」补判。');
+                if (current()) notify('稍后可点「重新统筹」补判。');
                 return;
             }
             if (plan(eligible,ctx().chat,owner,true)?.payload!==job.payload) { notify('正文已变化，本次不计数。'); return; }
@@ -156,18 +172,21 @@ function init() {
             if (current()) {
                 const msg=controller.signal.aborted?'统筹超时，进度未变。':err.message;
                 notify(msg);
-                globalThis.toastr?.warning(msg,'好戏在后头',{escapeHtml:true});
+                globalThis.toastr?.warning(msg+' 可在剧情列表点「重新统筹」。','好戏在后头',{escapeHtml:true});
             }
         } finally {
-            clearTimeout(timeout);
-            if (flight===controller) flight=null;
+            if (flight===controller) {
+                flight=null;
+                panel.update();
+            }
         }
     }
     const panel=createPanel({
         status:()=>[status,warning].filter(Boolean).join(' '),
         preview:sync,
-        review:()=>schedule(true),
-        interrupt:()=>{ if (flight) { stop(); notify('已暂停本次判断。'); } },
+        running:()=>!!flight,
+        review:()=>{ if (!flight) schedule(true); },
+        interrupt:()=>{ if (flight) stop(); },
         changed:()=>{stop();notify('');},
         registered:card=>valid(ctx(),card),
     });
@@ -234,7 +253,6 @@ function init() {
         if (!dry && !muted) {
             active=true;
             if (flight || timer) stop();
-            if (status==='正在统筹…') notify('等待正文生成完毕');
         }
         if (!dry && ['swipe','regenerate','continue'].includes(type)) {
             const c=ctx();
