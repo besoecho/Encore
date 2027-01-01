@@ -11,6 +11,12 @@ dialog {
     font:400 13px/1.45 var(--mainFontFamily,system-ui),sans-serif;
     text-align:left; text-shadow:none; letter-spacing:normal;
 }
+.config { display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
+.config select { width:100%; font:inherit; border:1px solid var(--line); background:var(--pale); color:var(--ink); min-height:30px; }
+.fixed { flex:none; }
+.estimate { width:48px; flex:none; padding:4px; text-align:center; appearance:textfield; }
+.hint { display:block; overflow-wrap:anywhere; line-height:1.5; margin:3px 0; }
+.hint:empty { display:none; }
 dialog[open] { display:flex; flex-direction:column; }
 dialog::backdrop { background:#172b374d; }
 header,footer,.row,.tools { display:flex; align-items:center; gap:6px; min-width:0; }
